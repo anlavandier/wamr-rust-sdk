@@ -10,6 +10,9 @@
 
 use core::{ffi::c_char, marker::PhantomData};
 
+extern crate alloc;
+use alloc::string::String;
+
 use wamr_sys::{
     wasm_module_inst_t, wasm_runtime_deinstantiate, wasm_runtime_destroy_thread_env,
     wasm_runtime_init_thread_env, wasm_runtime_instantiate,

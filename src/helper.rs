@@ -3,8 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
  */
 
-use std::ffi::{c_char, CStr};
-use std::string::String;
+use core::ffi::{c_char, CStr};
+
+extern crate alloc;
+use alloc::{string::String, vec::Vec};
+use alloc::string::ToString as _;
+
 
 pub const DEFAULT_ERROR_BUF_SIZE: usize = 128;
 

@@ -6,16 +6,24 @@
 //! an exported wasm function.
 //! get one via `Function::find_export_func()`
 
-use std::{ffi::CString, marker::PhantomData};
+use core::marker::PhantomData;
 use wamr_sys::{
     wasm_exec_env_t, wasm_func_get_param_count, wasm_func_get_result_count,
     wasm_func_get_result_types, wasm_function_inst_t, wasm_runtime_call_wasm,
     wasm_runtime_get_exception, wasm_runtime_get_exec_env_singleton,
-    wasm_runtime_get_wasi_exit_code, wasm_runtime_lookup_function,
+    wasm_runtime_lookup_function,
     wasm_valkind_enum_WASM_EXTERNREF, wasm_valkind_enum_WASM_F32, wasm_valkind_enum_WASM_F64,
     wasm_valkind_enum_WASM_FUNCREF, wasm_valkind_enum_WASM_I32, wasm_valkind_enum_WASM_I64,
     wasm_valkind_enum_WASM_V128,
 };
+
+#[cfg(feature = "wasi")]
+use wamr_sys::wasm_runtime_get_wasi_exit_code;
+
+extern crate alloc;
+use alloc::{ffi::CString, vec, vec::Vec};
+use alloc::string::ToString as _;
+
 
 use crate::{
     helper::exception_to_string, instance::Instance, value::WasmValue, ExecError, RuntimeError,
@@ -128,7 +136,7 @@ impl<'instance> Function<'instance> {
         // Maintain sufficient allocated space in the vector rather than just declaring its capacity.
         let result_count =
             unsafe { wasm_func_get_result_count(self.function, instance.get_inner_instance()) };
-        let capacity = std::cmp::max(param_count, result_count) as usize * 4;
+        let capacity = core::cmp::max(param_count, result_count) as usize * 4;
 
         // Populate the parameters in the sufficiently allocated argv vector
         let mut argv = Vec::with_capacity(capacity);
@@ -150,7 +158,10 @@ impl<'instance> Function<'instance> {
                 let exception_c = wasm_runtime_get_exception(instance.get_inner_instance());
                 let error_info = ExecError {
                     message: exception_to_string(exception_c),
+                    #[cfg(feature = "wasi")]
                     exit_code: wasm_runtime_get_wasi_exit_code(instance.get_inner_instance()),
+                    #[cfg(not(feature = "wasi"))]
+                    exit_code: 0,
                 };
                 return Err(RuntimeError::ExecutionError(error_info));
             }
@@ -365,7 +376,7 @@ mod tests {
             .arg("-o")
             .arg(aot_dest.clone())
             .arg(wasm_src.clone())
-            .stderr(Stdio::piped())  
+            .stderr(Stdio::piped())
             .stdout(Stdio::piped())
             .output()
             .unwrap();
@@ -385,7 +396,7 @@ mod tests {
 
         let wrapped_result = function.call(instance, &vec![]);
         let unwrapped_result = wrapped_result.unwrap();
-        
+
         assert_eq!(unwrapped_result.len(), 12);
         assert_eq!(
             unwrapped_result,

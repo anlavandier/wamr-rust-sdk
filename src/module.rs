@@ -8,22 +8,33 @@
 
 use crate::{
     helper::error_buf_to_string, helper::DEFAULT_ERROR_BUF_SIZE, runtime::Runtime,
-    wasi_context::WasiCtx, RuntimeError,
+    RuntimeError,
 };
 use core::marker::PhantomData;
+use core::ffi::c_char;
+
+extern crate alloc;
+use alloc::{string::String, vec::Vec, ffi::CString};
+
+#[cfg(feature = "std")]
 use std::{
-    ffi::{c_char, CString},
     fs::File,
-    io::Read,
     path::Path,
-    ptr,
-    string::String,
-    vec::Vec,
+    io::Read,
 };
+
+#[cfg(feature = "wasi")]
+use crate::wasi_context::WasiCtx;
+
+#[cfg(feature = "wasi")]
+use wamr_sys::{
+    wasm_runtime_set_wasi_addr_pool, wasm_runtime_set_wasi_args,
+    wasm_runtime_set_wasi_ns_lookup_pool,
+};
+
 use wamr_sys::{
     wasm_module_t, wasm_runtime_load, wasm_runtime_set_module_name,
-    wasm_runtime_set_wasi_addr_pool, wasm_runtime_set_wasi_args,
-    wasm_runtime_set_wasi_ns_lookup_pool, wasm_runtime_unload,
+    wasm_runtime_unload,
 };
 
 #[allow(dead_code)]
@@ -33,6 +44,7 @@ pub struct Module<'runtime> {
     module: wasm_module_t,
     // to keep the module content in memory
     content: Vec<u8>,
+    #[cfg(feature = "wasi")]
     wasi_ctx: WasiCtx,
     _phantom: PhantomData<&'runtime Runtime>,
 }
@@ -44,6 +56,7 @@ impl<'runtime> Module<'runtime> {
     ///
     /// If the file does not exist or the file cannot be read, an `RuntimeError::WasmFileFSError` will be returned.
     /// If the wasm file is not a valid wasm file, an `RuntimeError::CompilationError` will be returned.
+    #[cfg(feature = "std")]
     pub fn from_file(runtime: &'runtime Runtime, wasm_file: &Path) -> Result<Self, RuntimeError> {
         let name = wasm_file.file_name().unwrap().to_str().unwrap();
         let mut wasm_file = File::open(wasm_file)?;
@@ -54,7 +67,7 @@ impl<'runtime> Module<'runtime> {
         Self::from_vec(runtime, binary, name)
     }
 
-    /// compile a module int the given buffer,
+    /// compile a module in the given buffer,
     ///
     /// # Error
     ///
@@ -108,6 +121,64 @@ impl<'runtime> Module<'runtime> {
             name: String::from(name),
             module,
             content,
+            #[cfg(feature = "wasi")]
+            wasi_ctx: WasiCtx::default(),
+            _phantom: PhantomData,
+        })
+    }
+
+
+    /// Interprets the given buffer as a Wasm Module
+    ///
+    pub fn from_buffer(
+        _runtime: &'runtime Runtime,
+        mut content: core::ptr::NonNull<[u8]>,
+        name: &str,
+    ) -> Result<Self, RuntimeError> {
+        let mut error_buf: [c_char; DEFAULT_ERROR_BUF_SIZE] = [0; DEFAULT_ERROR_BUF_SIZE];
+        let module = unsafe {
+            wasm_runtime_load(
+                content.as_mut().as_mut_ptr(),
+                content.len() as u32,
+                error_buf.as_mut_ptr(),
+                error_buf.len() as u32,
+            )
+        };
+
+        if module.is_null() {
+            match error_buf.len() {
+                0 => {
+                    return Err(RuntimeError::CompilationError(String::from(
+                        "load module failed",
+                    )))
+                }
+                _ => {
+                    return Err(RuntimeError::CompilationError(error_buf_to_string(
+                        &error_buf,
+                    )))
+                }
+            }
+        }
+
+        unsafe {
+            let name_c = CString::new(name.as_bytes()).unwrap();
+            if !wasm_runtime_set_module_name(
+                module,
+                name_c.as_ptr() as *mut c_char,
+                error_buf.as_mut_ptr(),
+                error_buf.len() as u32,
+            ) {
+                return Err(RuntimeError::CompilationError(error_buf_to_string(
+                    &error_buf,
+                )));
+            }
+        }
+
+        Ok(Module {
+            name: String::from(name),
+            module,
+            content: unsafe { Vec::from_raw_parts(content.as_mut().as_mut_ptr(), content.len(), content.len()) },
+            #[cfg(feature = "wasi")]
             wasi_ctx: WasiCtx::default(),
             _phantom: PhantomData,
         })
@@ -116,6 +187,7 @@ impl<'runtime> Module<'runtime> {
     /// set Wasi context for a module
     ///
     /// This function should be called before `Instance::new`
+    #[cfg(feature = "wasi")]
     pub fn set_wasi_context(&mut self, wasi_ctx: WasiCtx) {
         self.wasi_ctx = wasi_ctx;
 

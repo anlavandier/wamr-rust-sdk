@@ -7,13 +7,16 @@
 //! Every process should have only one instance of this runtime by call
 //! `Runtime::new()` or `Runtime::builder().build()` once.
 
-use std::ffi::c_void;
+use core::ffi::c_void;
 
 use wamr_sys::{
     mem_alloc_type_t_Alloc_With_Pool, mem_alloc_type_t_Alloc_With_System_Allocator,
     wasm_runtime_destroy, wasm_runtime_full_init, wasm_runtime_init, NativeSymbol,
     RunningMode_Mode_Interp, RunningMode_Mode_LLVM_JIT, RuntimeInitArgs,
 };
+
+extern crate alloc;
+use alloc::vec::Vec;
 
 use crate::{host_function::HostFunctionList, RuntimeError};
 
@@ -31,6 +34,15 @@ impl Runtime {
     /// - select a running mode
     pub fn builder() -> RuntimeBuilder {
         RuntimeBuilder::default()
+    }
+
+    /// return a `RuntimeBuilder` instance with user specified module name for host functions
+    ///
+    /// has to
+    /// - select a allocation mode
+    /// - select a running mode
+    pub fn builder_with_module_name(module_name: &str) -> RuntimeBuilder {
+        RuntimeBuilder::new(module_name)
     }
 
     /// create a new `Runtime` instance with the default configuration which includes:
@@ -138,6 +150,14 @@ impl RuntimeBuilder {
                 host_functions: self.host_functions,
             }),
             false => Err(RuntimeError::InitializationFailure),
+        }
+    }
+
+    pub fn new(module_name: &str) -> RuntimeBuilder {
+        let args = RuntimeInitArgs::default();
+        RuntimeBuilder {
+            args,
+            host_functions: HostFunctionList::new(module_name),
         }
     }
 }
