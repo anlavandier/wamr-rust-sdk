@@ -46,3 +46,8 @@ hw-bound-check = ["wamr-sys/hw-bound-check"]
 llvmjit = ["wamr-sys/llvmjit"]
 multi-module = ["wamr-sys/multi-module"]
 name-section = ["wamr-sys/name-section"]
+
+std = []
+wasi = ["std"]
+aot = ["wamr-sys/aot"]
+fast = ["wamr-sys/fast"]

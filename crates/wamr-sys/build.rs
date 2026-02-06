@@ -47,7 +47,7 @@ fn check_is_espidf() -> bool {
     is_espidf
 }
 
-fn get_feature_flags() -> (String, String, String, String, String, String) {
+fn get_feature_flags() -> (String, String, String, String, String, String, String, String) {
     let enable_custom_section = if cfg!(feature = "custom-section") {
         "1"
     } else {
@@ -75,6 +75,18 @@ fn get_feature_flags() -> (String, String, String, String, String, String) {
         "1"
     };
 
+    let enable_aot = if cfg!(feature = "aot") {
+        "1"
+    } else {
+        "0"
+    };
+
+    let enable_fast_interpreter = if cfg!(feature = "fast") {
+        "1"
+    } else {
+        "0"
+    };
+
     (
         enable_custom_section.to_string(),
         enable_dump_call_stack.to_string(),
@@ -82,6 +94,8 @@ fn get_feature_flags() -> (String, String, String, String, String, String) {
         enable_multi_module.to_string(),
         enable_name_section.to_string(),
         disable_hw_bound_check.to_string(),
+        enable_aot.to_string(),
+        enable_fast_interpreter.to_string(),
     )
 }
 
@@ -111,7 +125,7 @@ fn link_llvm_libraries(llvm_cfg_path: &String, enable_llvm_jit: &String) {
 
 fn setup_config(
     wamr_root: &PathBuf,
-    feature_flags: (String, String, String, String, String, String),
+    feature_flags: (String, String, String, String, String, String, String, String),
 ) -> Config {
     let (
         enable_custom_section,
@@ -119,24 +133,27 @@ fn setup_config(
         enable_llvm_jit,
         enable_multi_module,
         enable_name_section,
-        disalbe_hw_bound_check,
+        disable_hw_bound_check,
+        enable_aot,
+        enable_fast_interpreter,
     ) = feature_flags;
 
     let mut cfg = Config::new(wamr_root);
-    cfg.define("WAMR_BUILD_AOT", "1")
+    cfg.define("WAMR_BUILD_AOT", &enable_aot)
         .define("WAMR_BUILD_INTERP", "1")
-        .define("WAMR_BUILD_FAST_INTERP", "1")
+        .define("WAMR_BUILD_FAST_INTERP", &enable_fast_interpreter)
         .define("WAMR_BUILD_JIT", &enable_llvm_jit)
         .define("WAMR_BUILD_BULK_MEMORY", "1")
         .define("WAMR_BUILD_REF_TYPES", "1")
-        .define("WAMR_BUILD_SIMD", "1")
-        .define("WAMR_BUILD_LIBC_WASI", "1")
+        .define("WAMR_BUILD_SIMD", "0")
+        .define("WAMR_BUILD_LIBC_WASI", "0")
         .define("WAMR_BUILD_LIBC_BUILTIN", "0")
-        .define("WAMR_DISABLE_HW_BOUND_CHECK", &disalbe_hw_bound_check)
+        .define("WAMR_DISABLE_HW_BOUND_CHECK", &disable_hw_bound_check)
         .define("WAMR_BUILD_MULTI_MODULE", &enable_multi_module)
         .define("WAMR_BUILD_DUMP_CALL_STACK", &enable_dump_call_stack)
         .define("WAMR_BUILD_CUSTOM_NAME_SECTION", &enable_name_section)
-        .define("WAMR_BUILD_LOAD_CUSTOM_SECTION", &enable_custom_section);
+        .define("WAMR_BUILD_LOAD_CUSTOM_SECTION", &enable_custom_section)
+        .define("WAMR_BUILD_SHARED_MEMORY", "0");
 
     // always assume non-empty strings for these environment variables
 
@@ -171,24 +188,34 @@ fn build_wamr_libraries(wamr_root: &PathBuf) {
 
     let feature_flags = get_feature_flags();
     let mut cfg = setup_config(wamr_root, feature_flags);
-    let dst = cfg.out_dir(vmbuild_path).build_target("vmlib").build();
 
+    // cfg.cflag("--specs=nosys.specs");
+    cfg.generator("Ninja");
+    let dst = cfg.out_dir(vmbuild_path).build_target("vmlib").build();
     println!("cargo:rustc-link-search=native={}/build", dst.display());
     println!("cargo:rustc-link-lib=static=iwasm");
 }
 
-fn build_wamrc(wamr_root: &Path) {
+fn _build_wamrc(wamr_root: &Path) {
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let wamrc_build_path = out_dir.join("wamrcbuild");
 
     let wamr_compiler_path = wamr_root.join("wamr-compiler");
     assert!(wamr_compiler_path.exists());
-
+    eprintln!("BUILDING WAMR COMPILER");
+    eprintln!("UNSETTING CMAKE_C_FLAGS");
     Config::new(&wamr_compiler_path)
         .out_dir(wamrc_build_path)
         .define("WAMR_BUILD_WITH_CUSTOM_LLVM", "1")
         .define("LLVM_DIR", env::var("LLVM_LIB_CFG_PATH").expect("LLVM_LIB_CFG_PATH isn't specified in config.toml"))
+        .define("WAMR_BUILD_PLATFORM", "linux")
+        .define("CMAKE_C_COMPILER", "clang-19")
+        .define("CMAKE_CXX_COMPILER", "clang++-19")
+        .define("CMAKE_TRY_COMPILE_TARGET_TYPE", "STATIC_LIBRARY")
+        .define("WAMR_BUILD_TARGET", "X86_64")
+        .generator("Ninja")
         .build();
+        eprintln!("Let's go it worked !!!");
 }
 
 fn generate_bindings(wamr_root: &Path) {
@@ -224,7 +251,7 @@ fn main() {
         // because the ESP-IDF build procedure differs from the regular one
         // (build internally by esp-idf-sys),
         build_wamr_libraries(&wamr_root);
-        build_wamrc(&wamr_root);
+        // _build_wamrc(&wamr_root);
     }
 
     generate_bindings(&wamr_root);
